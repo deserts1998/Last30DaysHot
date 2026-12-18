@@ -44,17 +44,15 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
 
-      # Optional keyless tools: Digg via the Printing Press catalog and
-      # YouTube/TikTok scraping via yt-dlp. Missing tools only disable their
-      # source; the page still builds with every other source.
-      - name: Install optional tools (best effort)
+      # Optional keyless tool: Digg via the Printing Press catalog. A missing
+      # CLI only disables the Digg source; the page still builds.
+      - name: Install optional Digg CLI (best effort)
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 6
         run: |
           mkdir -p "$HOME/.local/bin"
           export PATH="$HOME/.local/bin:$PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          command -v yt-dlp >/dev/null 2>&1 || uv tool install yt-dlp || true
           command -v digg-pp-cli >/dev/null 2>&1 || \
             npx -y @mvanhorn/printing-press-library@0.1.27 install digg --cli-only --bin-dir "$HOME/.local/bin" || true
 

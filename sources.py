@@ -1399,7 +1399,7 @@ def fetch_digg() -> list[dict[str, Any]]:
 
 
 # --------------------------------------------------------------------------- #
-# YouTube (Data API mostPopular with key, else yt-dlp trending feed)
+# YouTube (Data API mostPopular; requires a free API key)
 # --------------------------------------------------------------------------- #
 
 
@@ -1447,80 +1447,25 @@ def parse_youtube_api(data: Any) -> list[dict[str, Any]]:
     return cleaned
 
 
-def parse_ytdlp(data: Any) -> list[dict[str, Any]]:
-    if not isinstance(data, dict):
-        raise SourceError("unexpected yt-dlp output")
-    entries = data.get("entries")
-    if not isinstance(entries, list):
-        raise SourceError("yt-dlp returned no entries")
-    items: list[dict[str, Any] | None] = []
-    for index, entry in enumerate(entries[:25]):
-        if not isinstance(entry, dict):
-            continue
-        title = entry.get("title") or ""
-        raw_url = entry.get("url") or ""
-        video_id = entry.get("id") or ""
-        link = raw_url
-        if link and not link.startswith("http"):
-            link = f"https://www.youtube.com/watch?v={link}"
-        if not link and video_id:
-            link = f"https://www.youtube.com/watch?v={video_id}"
-        if not title or not link:
-            continue
-        views = entry.get("view_count")
-        metrics = []
-        if isinstance(views, (int, float)) and not isinstance(views, bool):
-            metrics.append(f"{fmt_int(views)} 播放")
-        items.append(
-            make_item(
-                "youtube",
-                title,
-                link,
-                author=entry.get("channel") or entry.get("uploader") or "",
-                container="Trending",
-                metrics=metrics,
-                hot=float(views) if isinstance(views, (int, float)) and not isinstance(views, bool) else float(100 - index),
-            )
-        )
-    return [it for it in items if it]
-
-
 def fetch_youtube() -> list[dict[str, Any]]:
-    region = (os.environ.get("YOUTUBE_REGION") or "US").strip().upper()[:2] or "US"
     api_key = (os.environ.get("YOUTUBE_API_KEY") or "").strip()
-    if api_key:
-        params = {
-            "part": "snippet,statistics",
-            "chart": "mostPopular",
-            "regionCode": region,
-            "maxResults": "25",
-            "key": api_key,
-        }
-        data = http_json(
-            "https://www.googleapis.com/youtube/v3/videos?" + urllib.parse.urlencode(params),
-            timeout=20,
+    if not api_key:
+        raise SourceSkipped(
+            "未配置 YOUTUBE_API_KEY（YouTube 公开 trending 页已下线，请使用免费的 YouTube Data API Key）"
         )
-        return _finalize("youtube", parse_youtube_api(data), limit=25)
-
-    binary = shutil.which("yt-dlp")
-    if not binary:
-        raise SourceSkipped("未配置 YOUTUBE_API_KEY，且未安装 yt-dlp")
-    url = f"https://www.youtube.com/feed/trending?gl={region}"
-    try:
-        proc = subprocess.run(
-            [binary, "--flat-playlist", "--dump-single-json", "--no-warnings", "--playlist-end", "25", url],
-            capture_output=True,
-            text=True,
-            timeout=75,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise SourceError("yt-dlp timed out") from exc
-    if proc.returncode != 0:
-        lines = (proc.stderr or "").strip().splitlines()
-        message = lines[-1][:200] if lines else f"exit {proc.returncode}"
-        raise SourceError(f"yt-dlp: {message}")
-    data = _json_from_stdout(proc.stdout)
-    return _finalize("youtube", parse_ytdlp(data), limit=25)
+    region = (os.environ.get("YOUTUBE_REGION") or "US").strip().upper()[:2] or "US"
+    params = {
+        "part": "snippet,statistics",
+        "chart": "mostPopular",
+        "regionCode": region,
+        "maxResults": "25",
+        "key": api_key,
+    }
+    data = http_json(
+        "https://www.googleapis.com/youtube/v3/videos?" + urllib.parse.urlencode(params),
+        timeout=20,
+    )
+    return _finalize("youtube", parse_youtube_api(data), limit=25)
 
 
 # --------------------------------------------------------------------------- #
@@ -1717,8 +1662,8 @@ FETCHERS: list[dict[str, Any]] = [
         "name": "YouTube",
         "kind": "视频热榜",
         "home": "https://www.youtube.com/",
-        "method": "Data API 最热视频，或 yt-dlp trending",
-        "hint": "可选：配置 YOUTUBE_API_KEY 或安装 yt-dlp",
+        "method": "YouTube Data API · mostPopular（需 YOUTUBE_API_KEY）",
+        "hint": "可选：在 Google Cloud 启用 YouTube Data API v3 并配置 YOUTUBE_API_KEY",
         "fetch": fetch_youtube,
     },
     {

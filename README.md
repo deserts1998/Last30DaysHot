@@ -41,7 +41,7 @@ GitHub Actions (每 3 小时 / 手动触发)
 | Bluesky | 公开 AppView · What's Hot 信息流 | 否 |
 | StockTwits | Trending Symbols API | 是：`STOCKTWITS_ACCESS_TOKEN` |
 | Digg | `digg-pp-cli top`（Actions 中自动尝试安装，失败则跳过） | 否 |
-| YouTube | YouTube Data API 或 `yt-dlp` trending（自动尝试安装） | 可选 |
+| YouTube | YouTube Data API v3 · mostPopular | 是：`YOUTUBE_API_KEY` |
 | X | X API 趋势话题 | 是：`X_BEARER_TOKEN` |
 
 需要 ScrapeCreators、平台登录或专项配置的源（TikTok、Instagram、Threads、Pinterest、小红书、Truth Social、LinkedIn、Trustpilot、Amazon 等）没有通用公开热榜，页面底部会列出其未启用原因。
@@ -94,7 +94,7 @@ export SSL_CERT_FILE=/etc/ssl/cert.pem
 | `STOCKTWITS_ACCESS_TOKEN` | Secret | 启用 StockTwits 热门标的 |
 | `X_BEARER_TOKEN` | Secret | 启用 X 趋势话题抓取 |
 | `X_WOEID` | Variable | X 趋势地区，默认 `1`（全球） |
-| `YOUTUBE_API_KEY` | Secret | 使用 YouTube Data API 抓取 mostPopular；不配置时尝试 yt-dlp |
+| `YOUTUBE_API_KEY` | Secret | 使用 YouTube Data API 抓取 mostPopular；不配置则该源跳过 |
 | `YOUTUBE_REGION` | Variable | YouTube 地区代码，默认 `US` |
 | `GITHUB_TOKEN` | 自动提供 | GitHub Search API 回退与配额提升，无需手动配置 |
 
@@ -103,10 +103,15 @@ export SSL_CERT_FILE=/etc/ssl/cert.pem
 ```bash
 # Digg 热榜
 npx -y @mvanhorn/printing-press-library install digg --cli-only
-
-# YouTube trending（没有 API Key 时）
-uv tool install yt-dlp
 ```
+
+### 密钥获取方式
+
+- **Reddit OAuth（可选，推荐）**：登录 Reddit，打开 <https://www.reddit.com/prefs/apps>，点击 “create another app”，类型选 **script**，redirect uri 填 `http://localhost:8080`（不会被使用）。创建后，应用名下方的字符串是 `REDDIT_CLIENT_ID`，`secret` 字段是 `REDDIT_CLIENT_SECRET`。不配置时页面会尝试无密钥访问；GitHub Actions 的数据中心 IP 通常会被 Reddit 返回 403，此时页面会显示失败。
+- **X**：在 <https://developer.x.com> 创建 Project/App，生成 **Bearer Token**，填入 `X_BEARER_TOKEN`。`X_WOEID` 是趋势地区代码，默认 `1` 表示全球。
+- **YouTube**：在 [Google Cloud Console](https://console.cloud.google.com/) 创建项目，启用 **YouTube Data API v3**，然后在 “Credentials → API key” 创建 Key，填入 `YOUTUBE_API_KEY`。`mostPopular` 每次只消耗 1 个配额单位，免费额度足够每 3 小时更新一次；`YOUTUBE_REGION` 默认 `US`。
+- **StockTwits**：在 StockTwits 开发者平台创建应用并获取 OAuth Access Token，填入 `STOCKTWITS_ACCESS_TOKEN`；不配置则跳过该源。
+- **GitHub Search API**：工作流自动使用 `GITHUB_TOKEN`，不需要配置。
 
 ## 目录结构
 
