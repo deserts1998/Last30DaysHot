@@ -1,0 +1,19 @@
+# Generated site (built by collect.py, deployed as a Pages artifact)
+site/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Local env / secrets
+.env
+.env.*
+!.env.example
+
+# OS / editors
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/
