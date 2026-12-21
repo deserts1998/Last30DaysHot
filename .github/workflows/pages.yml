@@ -15,6 +15,7 @@ on:
       - main
     paths:
       - "collect.py"
+      - "snapshots.py"
       - "sources.py"
       - "template.html"
       - ".github/workflows/pages.yml"
@@ -56,6 +57,31 @@ jobs:
           command -v digg-pp-cli >/dev/null 2>&1 || \
             npx -y @mvanhorn/printing-press-library@0.1.27 install digg --cli-only --bin-dir "$HOME/.local/bin" || true
 
+      # Copy the rolling snapshot set from the orphan `snapshots` branch into
+      # snapshot-state/. Missing branch = first run.
+      - name: Restore snapshot history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORY}.git"
+          mkdir -p snapshots-repo snapshot-state
+          set +e
+          git ls-remote --exit-code --heads "$REMOTE_URL" snapshots >/dev/null 2>&1
+          lookup=$?
+          set -e
+          if [ "$lookup" -eq 0 ]; then
+            git clone --quiet --depth 1 --single-branch --branch snapshots "$REMOTE_URL" snapshots-repo
+            git -C snapshots-repo remote set-url origin "https://github.com/${REPOSITORY}.git"
+            cp snapshots-repo/*.json snapshot-state/ 2>/dev/null || true
+          elif [ "$lookup" -eq 2 ]; then
+            echo "No snapshots branch yet; starting fresh history."
+          else
+            echo "Failed to query snapshots branch (exit $lookup)" >&2
+            exit "$lookup"
+          fi
+
       - name: Build static site
         env:
           # Automatically provided by Actions; used by the GitHub Search API fallback.
@@ -74,14 +100,73 @@ jobs:
           set -euo pipefail
           ARGS=()
           if [ -n "${HOTPAGE_ONLY:-}" ]; then
-            ARGS+=(--only "$HOTPAGE_ONLY")
+            ARGS+=(--only "$HOTPAGE_ONLY" --no-snapshot)
           fi
-          uv run --no-project --python 3.12 python collect.py --output site "${ARGS[@]}"
+          uv run --no-project --python 3.12 python collect.py \
+            --output site --history-dir snapshot-state --retention-days 14 "${ARGS[@]}"
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: site
+
+      - name: Upload snapshot state
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshots-state-${{ github.run_attempt }}
+          path: snapshot-state
+          retention-days: 1
+
+  snapshot:
+    name: Persist snapshot history
+    needs: build
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download snapshot state
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: snapshots-state-${{ github.run_attempt }}
+          path: snapshot-state
+
+      - name: Commit to snapshots branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORY}.git"
+          mkdir -p repo
+          set +e
+          git ls-remote --exit-code --heads "$REMOTE_URL" snapshots >/dev/null 2>&1
+          lookup=$?
+          set -e
+          if [ "$lookup" -eq 0 ]; then
+            git clone --quiet --depth 1 --single-branch --branch snapshots "$REMOTE_URL" repo
+            git -C repo remote set-url origin "https://github.com/${REPOSITORY}.git"
+            find repo -maxdepth 1 -type f -name '*.json' -delete
+          elif [ "$lookup" -eq 2 ]; then
+            git -C repo init -q
+            git -C repo checkout -q --orphan snapshots
+          else
+            echo "Failed to query snapshots branch (exit $lookup)" >&2
+            exit "$lookup"
+          fi
+          cp snapshot-state/*.json repo/
+          git -C repo config user.name "github-actions[bot]"
+          git -C repo config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C repo add -A
+          if git -C repo diff --cached --quiet; then
+            echo "Snapshot branch unchanged."
+            exit 0
+          fi
+          git -C repo commit -q -m "chore(snapshots): update hot list snapshots ($(date -u +%Y-%m-%dT%H:%MZ))"
+          git -C repo push -q "$REMOTE_URL" HEAD:snapshots
 
   deploy:
     name: Deploy to GitHub Pages

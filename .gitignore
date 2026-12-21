@@ -1,6 +1,10 @@
 # Generated site (built by collect.py, deployed as a Pages artifact)
 site/
 
+# Workflow snapshot scratch directories
+snapshot-state/
+snapshots-repo/
+
 # Python
 __pycache__/
 *.pyc

@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from snapshots import write_history
 from sources import DISABLED_SOURCES, collect_sources
 
 _EN_STOPWORDS = {
@@ -256,8 +257,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", default="site", help="Output directory for the generated site (default: site)")
     parser.add_argument("--only", default="", help="Comma-separated source ids (local dev subset)")
     parser.add_argument("--max-workers", type=int, default=8, help="Concurrent fetch workers (default: 8)")
+    parser.add_argument("--history-dir", default="", help="Persistent snapshot directory (default: <output>/history)")
+    parser.add_argument("--retention-days", type=int, default=14, help="Days of snapshots to keep (default: 14)")
+    parser.add_argument("--no-snapshot", action="store_true", help="Do not record a new snapshot (mirror existing history only)")
     parser.add_argument("--no-write", action="store_true", help="Fetch and print summary only")
     args = parser.parse_args(argv)
+    if args.retention_days < 1:
+        raise SystemExit("--retention-days must be >= 1")
 
     load_dotenv(Path(__file__).with_name(".env"))
     started = time.monotonic()
@@ -272,6 +278,21 @@ def main(argv: list[str] | None = None) -> int:
         write_site(payload, output_dir, Path(__file__).with_name("template.html"))
         print(f"Wrote {output_dir / 'index.html'}")
         print(f"Wrote {output_dir / 'data.json'}")
+        history_dir = Path(args.history_dir).resolve() if args.history_dir else output_dir / "history"
+        history = write_history(
+            payload,
+            output_dir,
+            history_dir=history_dir,
+            retention_days=args.retention_days,
+            record=not args.no_snapshot,
+        )
+        if history["snapshot_file"]:
+            print(f"Snapshot: {history['snapshot_file']}")
+        print(
+            f"History: {history['snapshot_count']} snapshots retained "
+            f"(retention {history['retention_days']}d, pruned {history['pruned']})"
+        )
+        print(f"Wrote {Path(history['output_history_dir']) / 'index.json'}")
     return 0
 
 

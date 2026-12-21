@@ -17,12 +17,51 @@ GitHub Actions (每 3 小时 / 手动触发)
         │     └─ Bluesky / StockTwits / Digg / YouTube / X（可选）
         ├─ 生成 site/index.html（内嵌数据，无外部 CDN）
         ├─ 生成 site/data.json（供程序读取）
+        ├─ 写入 site/history/ 快照并提交到 snapshots 分支（保留 14 天）
         └─ actions/deploy-pages → GitHub Pages
 ```
 
 - 单个源失败不会影响其他源：页面的“数据源状态”会显示每个源的抓取结果、耗时和错误。
 - 同一事件被多个源同时报道时，会显示在“跨源热点”区域。
 - 页面不加载任何外部字体、脚本、图片，访问 github.io 时不需要再连其他海外站点。
+- 每次运行都会保存一份热点快照，供后续做跨天切片分析和趋势看板，详见下文“快照历史”。
+
+## 快照历史（跨天分析基础）
+
+每次工作流运行（默认每 3 小时）都会生成一份紧凑快照，同时：
+
+1. 提交到独立的 orphan 分支 **`snapshots`**（`main` 保持干净，不产生高频提交）；
+2. 随 Pages 发布到 `https://<用户名>.github.io/<仓库名>/history/`，浏览器和后续看板可直接读取；
+3. 自动清理超过保留期（默认 **14 天**）的快照。
+
+文件结构：
+
+```text
+site/history/
+  ├─ index.json                       # 滚动索引：快照列表、条目数、源状态、时间范围
+  └─ 2026-12-21T07-45-58Z.json        # 每次运行一份，按 UTC 生成时间命名
+```
+
+快照 schema 为 `last30dayshot.snapshot.v1`，包含：
+
+- `generated_at`、`meta`：本次运行时间、总条数、源状态计数、跨源聚类数、耗时
+- `sources`：每个信息源的 `id / name / status / count / duration_ms`
+- `items`：`source / source_name / rank / seq / title / url / discuss_url / author / container / published / published_ts / metrics / summary / tags`
+- `clusters`：本次运行得到的跨源热点（与页面上“跨源热点”一致）
+- `index.json` schema 为 `last30dayshot.history.v1`，记录 `retention_days`、`snapshot_count`、`first_snapshot_at`、`last_snapshot_at` 以及每份快照的 `file / generated_at / items / clusters / sources_ok / sources_error / sources_skipped`
+
+后续做跨天切片分析时，可以按时间顺序读取 `history/index.json` 和各快照，例如：
+
+- 用规范化后的 `url`（去 query/trailing slash）和标题 token 把同一事件在不同天的快照条目串起来；
+- 比较同一话题跨天的 `rank / seq / sources / metrics` 变化，得到持续性和上升速度；
+- 把本次 `clusters` 作为单次跨源切片，再与历史切片做时间序列连接。
+
+调试运行（`workflow_dispatch` 填了 `only`）默认不记录新快照；本地可用 `--no-snapshot` 跳过写入，`--retention-days` 调整保留天数。
+本地默认把历史放在 `site/history/`；也可以单独指定持久目录：
+
+```bash
+python3.12 collect.py --output site --history-dir ~/.cache/last30dayshot-history
+```
 
 ## 启用的信息源
 
@@ -117,12 +156,14 @@ npx -y @mvanhorn/printing-press-library install digg --cli-only
 
 ```
 collect.py          # 抓取编排、跨源排序/聚类、数据组装
+snapshots.py        # 快照生成、索引、14 天清理、history 目录镜像
 sources.py          # 各信息源抓取器与解析器
 template.html       # 静态页面模板（内联 CSS/JS）
-.github/workflows/  # Pages 构建与部署工作流
+.github/workflows/  # Pages 构建与部署工作流（含 snapshots 分支持久化）
 site/               # 运行后生成（已 gitignore）
   ├─ index.html     # 自包含页面，数据内嵌
   ├─ data.json      # 原始聚合数据
+  ├─ history/       # 滚动快照窗口（index.json + 每次快照）
   └─ .nojekyll
 ```
 
@@ -132,6 +173,7 @@ site/               # 运行后生成（已 gitignore）
 - **修改页面**：编辑 `template.html`；`__HOTPAGE_DATA__` 是数据注入点。
 - **调整每源条数/重试**：各 `fetch_xxx()` 里的 `limit`、`timeout`、`attempts` 参数。
 - **调整跨源聚类**：`collect.py` 的 `_title_tokens` 与 `_token_similarity`；默认会把标题词重合度高的条目归为同一热点。
+- **调整快照保留期**：`--retention-days`（默认 14 天）；工作流里的参数在 `.github/workflows/pages.yml` 的 Build static site 步骤。
 
 ## 许可
 
