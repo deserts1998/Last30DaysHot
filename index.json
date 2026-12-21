@@ -1,0 +1,19 @@
+{
+  "schema": "last30dayshot.history.v1",
+  "updated_at": "2026-12-21T06:51:09Z",
+  "retention_days": 14,
+  "snapshot_count": 1,
+  "first_snapshot_at": "2026-12-21T06:51:09Z",
+  "last_snapshot_at": "2026-12-21T06:51:09Z",
+  "snapshots": [
+    {
+      "file": "2026-12-21T06-51-09Z.json",
+      "generated_at": "2026-12-21T06:51:09Z",
+      "items": 247,
+      "clusters": 0,
+      "sources_ok": 11,
+      "sources_error": 1,
+      "sources_skipped": 3
+    }
+  ]
+}
