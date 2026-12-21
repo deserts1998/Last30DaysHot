@@ -1,10 +1,10 @@
 {
   "schema": "last30dayshot.history.v1",
-  "updated_at": "2026-12-21T18:59:38Z",
+  "updated_at": "2026-12-21T21:51:44Z",
   "retention_days": 14,
-  "snapshot_count": 7,
+  "snapshot_count": 8,
   "first_snapshot_at": "2026-12-21T06:51:09Z",
-  "last_snapshot_at": "2026-12-21T18:59:38Z",
+  "last_snapshot_at": "2026-12-21T21:51:44Z",
   "snapshots": [
     {
       "file": "2026-12-21T06-51-09Z.json",
@@ -65,6 +65,15 @@
       "generated_at": "2026-12-21T18:59:38Z",
       "items": 248,
       "clusters": 2,
+      "sources_ok": 11,
+      "sources_error": 1,
+      "sources_skipped": 3
+    },
+    {
+      "file": "2026-12-21T21-51-44Z.json",
+      "generated_at": "2026-12-21T21:51:44Z",
+      "items": 250,
+      "clusters": 3,
       "sources_ok": 11,
       "sources_error": 1,
       "sources_skipped": 3
