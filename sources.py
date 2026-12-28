@@ -26,6 +26,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
 from typing import Any
 from xml.etree import ElementTree as ET
 
@@ -183,6 +184,22 @@ def _error_detail(exc: BaseException) -> str:
     return _truncate(text, 220)
 
 
+def _retry_after_seconds(value: Any, default: float = 1.0) -> float:
+    if not value:
+        return default
+    try:
+        delay = float(str(value).strip())
+    except (TypeError, ValueError):
+        try:
+            parsed = parsedate_to_datetime(str(value))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            delay = (parsed - datetime.now(timezone.utc)).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return default
+    return max(0.0, delay) if delay == delay else default
+
+
 def http_get(
     url: str,
     *,
@@ -211,6 +228,14 @@ def http_get(
             retryable = exc.code == 429 or 500 <= exc.code < 600
             if not retryable or attempt == attempts - 1:
                 raise SourceError(_error_detail(exc)) from exc
+            wait = 0.8 * (attempt + 1)
+            if exc.code == 429:
+                header = exc.headers.get("Retry-After") if exc.headers is not None else None
+                wait = max(wait, _retry_after_seconds(header, default=wait))
+                if wait > 10:
+                    raise SourceError(_error_detail(exc)) from exc
+            time.sleep(wait)
+            continue
         except SourceError:
             raise
         except Exception as exc:  # URLError, timeout, connection reset, OSError...
@@ -507,6 +532,125 @@ def _tag_attr(tag: str, name: str) -> str | None:
     return None
 
 
+REDDIT_BROWSER_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+)
+REDDIT_HEADERS = {
+    "User-Agent": REDDIT_BROWSER_UA,
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://www.reddit.com/",
+}
+
+
+class _OldRedditParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.things: list[dict[str, Any]] = []
+        self._thing: dict[str, Any] | None = None
+        self._depth = 0
+        self._capture: str | None = None
+        self._buf: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "div":
+            if self._thing is not None:
+                self._depth += 1
+            else:
+                values = dict(attrs)
+                classes = (values.get("class") or "").split()
+                if "thing" in classes and "link" in classes and values.get("data-fullname"):
+                    self._thing = {"attrs": values}
+                    self._depth = 0
+            return
+        if self._thing is None:
+            return
+        values = dict(attrs)
+        if tag == "a":
+            classes = (values.get("class") or "").split()
+            if "title" in classes and "title" not in self._thing:
+                self._thing["title_href"] = values.get("href") or ""
+                self._capture = "title"
+                self._buf = []
+            elif "comments" in classes and "comments" not in self._thing:
+                self._capture = "comments"
+                self._buf = []
+        elif tag == "time" and not self._thing.get("time_datetime"):
+            self._thing["time_datetime"] = values.get("datetime") or ""
+
+    def handle_data(self, data: str) -> None:
+        if self._capture is not None:
+            self._buf.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._capture is not None and self._thing is not None:
+            self._thing[self._capture] = _clean_text("".join(self._buf))
+            self._capture = None
+            self._buf = []
+        if tag == "div" and self._thing is not None:
+            if self._depth == 0:
+                self.things.append(self._thing)
+                self._thing = None
+            else:
+                self._depth -= 1
+
+
+def parse_reddit_old_html(html_text: str) -> list[dict[str, Any]]:
+    parser = _OldRedditParser()
+    try:
+        parser.feed(html_text or "")
+        parser.close()
+    except Exception:
+        return []
+    items: list[dict[str, Any] | None] = []
+    for thing in parser.things:
+        attrs = thing.get("attrs") or {}
+        fullname = str(attrs.get("data-fullname") or "")
+        post_id = fullname.removeprefix("t3_")
+        title = str(thing.get("title") or "")
+        if not post_id or not title:
+            continue
+        permalink = str(attrs.get("data-permalink") or "")
+        if not permalink.startswith("/"):
+            title_href = str(thing.get("title_href") or "")
+            if title_href.startswith("/"):
+                permalink = title_href
+            else:
+                permalink = f"/r/{attrs.get('data-subreddit') or 'all'}/comments/{post_id}/"
+        url = f"https://www.reddit.com{permalink}"
+        score = _first_int(str(attrs.get("data-score") or "0"))
+        comments = _first_int(str(thing.get("comments") or ""))
+        subreddit = str(attrs.get("data-subreddit") or "")
+        author = str(attrs.get("data-author") or "")
+        published = ""
+        raw_timestamp = attrs.get("data-timestamp")
+        if raw_timestamp:
+            try:
+                timestamp = float(str(raw_timestamp))
+                if timestamp > 1e11:
+                    timestamp /= 1000.0
+                published = _iso_date(timestamp)
+            except ValueError:
+                pass
+        if not published and thing.get("time_datetime"):
+            published = _iso_date(thing.get("time_datetime"))
+        items.append(
+            make_item(
+                "reddit",
+                title,
+                url,
+                author="" if author in ("[deleted]", "[removed]") else author,
+                container=f"r/{subreddit}" if subreddit else "r/all",
+                published=published,
+                metrics=[f"{fmt_int(score)} 赞", f"{fmt_int(comments)} 评论"],
+                hot=score,
+            )
+        )
+    cleaned = [it for it in items if it]
+    cleaned.sort(key=lambda it: -it["hot"])
+    return cleaned
+
+
 def parse_reddit_shreddit(html_text: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any] | None] = []
     for match in _POST_CARD.finditer(html_text or ""):
@@ -659,15 +803,20 @@ def fetch_reddit() -> list[dict[str, Any]]:
             errors.append(f"OAuth: {_error_detail(exc)}")
     attempts = [
         ("https://www.reddit.com/r/all/hot/", "shreddit", "text/html"),
+        ("https://old.reddit.com/r/all/hot/", "old_html", "text/html"),
         ("https://www.reddit.com/r/all/hot.json?limit=50&raw_json=1", "json", "application/json"),
         ("https://old.reddit.com/r/all/hot.json?limit=50&raw_json=1", "json", "application/json"),
         ("https://www.reddit.com/r/all/hot/.rss", "rss", "application/atom+xml"),
+        ("https://old.reddit.com/r/all/hot/.rss", "rss", "application/atom+xml"),
     ]
     for url, kind, accept in attempts:
         try:
-            text = http_get(url, timeout=8, attempts=1, accept=accept)
+            headers = {**REDDIT_HEADERS, "Accept": accept}
+            text = http_get(url, headers=headers, timeout=8, attempts=1, accept=accept)
             if kind == "shreddit":
                 items = parse_reddit_shreddit(text)
+            elif kind == "old_html":
+                items = parse_reddit_old_html(text)
             elif kind == "json":
                 items = parse_reddit_json(text)
             else:
@@ -1261,6 +1410,170 @@ def fetch_bluesky() -> list[dict[str, Any]]:
 
 
 # --------------------------------------------------------------------------- #
+# Telegram (public channel web preview, keyless; adapted from Horizon)
+# --------------------------------------------------------------------------- #
+
+TELEGRAM_BASES = ("https://telegram.me/s", "https://telegram.dog/s", "https://t.me/s")
+
+
+class _TelegramParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.messages: list[dict[str, Any]] = []
+        self._msg: dict[str, Any] | None = None
+        self._depth = 0
+        self._text_depth: int | None = None
+        self._buf: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "div":
+            values = dict(attrs)
+            classes = (values.get("class") or "").split()
+            if self._msg is None:
+                if "tgme_widget_message" in classes and values.get("data-post"):
+                    self._msg = {
+                        "data_post": values.get("data-post") or "",
+                        "text": "",
+                        "links": [],
+                        "datetime": "",
+                    }
+                    self._depth = 0
+                    self._text_depth = None
+                return
+            self._depth += 1
+            if "tgme_widget_message_text" in classes:
+                self._text_depth = self._depth
+                self._buf = []
+            return
+        if self._msg is None:
+            return
+        values = dict(attrs)
+        if tag == "time" and not self._msg.get("datetime"):
+            self._msg["datetime"] = values.get("datetime") or ""
+        if self._text_depth is not None:
+            if tag == "br":
+                self._buf.append("\n")
+            elif tag == "a":
+                href = values.get("href") or ""
+                if href:
+                    self._msg["links"].append(href)
+
+    def handle_data(self, data: str) -> None:
+        if self._msg is not None and self._text_depth is not None:
+            self._buf.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag != "div" or self._msg is None:
+            return
+        if self._text_depth is not None and self._depth == self._text_depth:
+            self._msg["text"] = "".join(self._buf).strip()
+            self._text_depth = None
+        if self._depth == 0:
+            if self._msg.get("text"):
+                self.messages.append(self._msg)
+            self._msg = None
+            self._text_depth = None
+        else:
+            self._depth -= 1
+
+
+def _telegram_title(text: str) -> str:
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    first = lines[0] if lines else ""
+    if len(first) <= 80:
+        return first
+    match = re.search(r"[。！？.!?]", first[:80])
+    if match:
+        return first[: match.end()]
+    return first[:80].rstrip()
+
+
+def parse_telegram(html_text: str, channel: str = "") -> list[dict[str, Any]]:
+    parser = _TelegramParser()
+    try:
+        parser.feed(html_text or "")
+        parser.close()
+    except Exception:
+        return []
+    items: list[dict[str, Any] | None] = []
+    for index, message in enumerate(parser.messages):
+        data_post = str(message.get("data_post") or "")
+        msg_id = data_post.rsplit("/", 1)[-1] if data_post else ""
+        text = str(message.get("text") or "").strip()
+        if not data_post or not msg_id or not text:
+            continue
+        msg_channel = data_post.split("/", 1)[0] if "/" in data_post else channel
+        msg_url = f"https://t.me/{data_post}"
+        external = ""
+        for href in message.get("links") or []:
+            candidate = _safe_url(href)
+            if not candidate:
+                continue
+            try:
+                host = urllib.parse.urlsplit(candidate).hostname or ""
+            except ValueError:
+                continue
+            if host.lower() not in {"t.me", "telegram.me", "telegram.dog", "www.telegram.me"}:
+                external = candidate
+                break
+        title = _telegram_title(text)
+        if not title:
+            continue
+        items.append(
+            make_item(
+                "telegram",
+                title,
+                external or msg_url,
+                author=f"@{msg_channel}",
+                container=f"@{msg_channel}",
+                published=message.get("datetime") or "",
+                summary=text,
+                hot=float(100 - index),
+                discuss_url=msg_url if external and external != msg_url else "",
+            )
+        )
+    return [it for it in items if it]
+
+
+def fetch_telegram() -> list[dict[str, Any]]:
+    raw_channels = os.environ.get("TELEGRAM_CHANNELS") or "zaihuapd"
+    channels: list[str] = []
+    for part in raw_channels.split(","):
+        name = part.strip().lstrip("@")
+        if re.fullmatch(r"[A-Za-z0-9_]{3,64}", name) and name not in channels:
+            channels.append(name)
+    if not channels:
+        raise SourceError("TELEGRAM_CHANNELS 中没有合法的公开频道名")
+    items: list[dict[str, Any]] = []
+    errors: list[str] = []
+    headers = {"User-Agent": REDDIT_BROWSER_UA, "Accept": "text/html,application/xhtml+xml"}
+    for channel in channels[:5]:
+        last_error: Exception | None = None
+        for base in TELEGRAM_BASES:
+            url = f"{base}/{channel}"
+            try:
+                text = http_get(url, headers=headers, timeout=20, attempts=1, accept="text/html")
+                if "tgme_page" in text and "tgme_widget_message" not in text:
+                    raise SourceError("频道没有公开网页预览")
+                parsed = parse_telegram(text, channel)
+                if parsed:
+                    items.extend(parsed)
+                    last_error = None
+                    break
+                last_error = SourceError("页面中没有解析到消息")
+            except Exception as exc:
+                last_error = exc
+        if last_error is not None:
+            errors.append(f"@{channel}: {_error_detail(last_error)}")
+    if not items:
+        raise SourceError(" | ".join(errors) or "Telegram 没有解析到消息")
+    items.sort(key=lambda it: it.get("published") or "", reverse=True)
+    for index, item in enumerate(items):
+        item["hot"] = float(100 - index)
+    return _finalize("telegram", items, limit=30)
+
+
+# --------------------------------------------------------------------------- #
 # StockTwits (trending symbols)
 # --------------------------------------------------------------------------- #
 
@@ -1554,8 +1867,8 @@ FETCHERS: list[dict[str, Any]] = [
         "name": "Reddit",
         "kind": "综合社区",
         "home": "https://www.reddit.com/r/all/hot/",
-        "method": "r/all 热榜（shreddit / JSON / RSS）",
-        "hint": "Reddit 常拦截数据中心 IP；GitHub Actions 中若失败可查看错误详情",
+        "method": "r/all 热榜（shreddit / old.reddit / JSON / RSS 多级回退）",
+        "hint": "Reddit 常拦截数据中心 IP；建议配置 OAuth Secrets，Actions 中若失败可查看错误详情",
         "fetch": fetch_reddit,
     },
     {
@@ -1638,6 +1951,15 @@ FETCHERS: list[dict[str, Any]] = [
         "method": "公开 AppView · What's Hot 信息流",
         "hint": "Keyless；需要访问 public.api.bsky.app",
         "fetch": fetch_bluesky,
+    },
+    {
+        "id": "telegram",
+        "name": "Telegram",
+        "kind": "公开频道",
+        "home": "https://t.me/zaihuapd",
+        "method": "Telegram 公开频道网页预览（t.me/s）",
+        "hint": "Keyless；默认抓取 @zaihuapd，可用 TELEGRAM_CHANNELS 配置（逗号分隔，最多 5 个）",
+        "fetch": fetch_telegram,
     },
     {
         "id": "stocktwits",

@@ -95,6 +95,7 @@ jobs:
           STOCKTWITS_ACCESS_TOKEN: ${{ secrets.STOCKTWITS_ACCESS_TOKEN }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           YOUTUBE_REGION: ${{ vars.YOUTUBE_REGION }}
+          TELEGRAM_CHANNELS: ${{ vars.TELEGRAM_CHANNELS }}
           HOTPAGE_ONLY: ${{ inputs.only }}
         run: |
           set -euo pipefail

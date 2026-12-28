@@ -14,7 +14,7 @@ GitHub Actions (每 3 小时 / 手动触发)
         ├─ collect.py 并发抓取所有信息源
         │     ├─ Hacker News / Reddit / GitHub / V2EX / 掘金 / DEV
         │     ├─ Techmeme / Google News / arXiv / Polymarket
-        │     └─ Bluesky / StockTwits / Digg / YouTube / X（可选）
+        │     └─ Bluesky / Telegram / StockTwits / Digg / YouTube / X（可选）
         ├─ 生成 site/index.html（内嵌数据，无外部 CDN）
         ├─ 生成 site/data.json（供程序读取）
         ├─ 写入 site/history/ 快照并提交到 snapshots 分支（保留 14 天）
@@ -68,7 +68,7 @@ python3.12 collect.py --output site --history-dir ~/.cache/last30dayshot-history
 | 信息源 | 抓取方式 | 是否需要密钥 |
 |---|---|---|
 | Hacker News | Algolia API · Front Page | 否 |
-| Reddit | r/all 热榜（OAuth / shreddit HTML / JSON / Atom RSS 多级回退） | 否；可选 OAuth 提升 Actions 成功率 |
+| Reddit | r/all 热榜（OAuth / shreddit / old.reddit HTML / JSON / Atom RSS 多级回退） | 否；可选 OAuth 提升 Actions 成功率 |
 | GitHub Trending | Trending 页面 + Search API 回退 | 否（Actions 自带 `GITHUB_TOKEN`） |
 | V2EX | V2EX API v1 · 热门主题 | 否 |
 | 掘金 | content_api 热榜榜单 | 否 |
@@ -78,6 +78,7 @@ python3.12 collect.py --output site --history-dir ~/.cache/last30dayshot-history
 | arXiv | arXiv Atom API · cs.AI/CL/LG/CV 最新论文 | 否 |
 | Polymarket | Gamma API · 24h 交易量 | 否 |
 | Bluesky | 公开 AppView · What's Hot 信息流 | 否 |
+| Telegram | 公开频道网页预览（t.me/s，默认 @zaihuapd） | 否 |
 | StockTwits | Trending Symbols API | 是：`STOCKTWITS_ACCESS_TOKEN` |
 | Digg | `digg-pp-cli top`（Actions 中自动尝试安装，失败则跳过） | 否 |
 | YouTube | YouTube Data API v3 · mostPopular | 是：`YOUTUBE_API_KEY` |
@@ -85,7 +86,7 @@ python3.12 collect.py --output site --history-dir ~/.cache/last30dayshot-history
 
 需要 ScrapeCreators、平台登录或专项配置的源（TikTok、Instagram、Threads、Pinterest、小红书、Truth Social、LinkedIn、Trustpilot、Amazon 等）没有通用公开热榜，页面底部会列出其未启用原因。
 
-> Reddit、V2EX、Google News、Polymarket、Bluesky 等站点对数据中心 IP 的放行策略会变化。若某个源在 Actions 中失败，页面会如实显示，不会伪造数据。
+> Reddit、V2EX、Google News、Polymarket、Bluesky、Telegram 等站点对数据中心 IP 的放行策略会变化。若某个源在 Actions 中失败，页面会如实显示，不会伪造数据。Reddit 匿名回退链（old.reddit HTML / RSS、浏览器请求头）与 Telegram 公开频道抓取方式参考了开源项目 Horizon。
 
 ## 本地运行
 
@@ -135,6 +136,7 @@ export SSL_CERT_FILE=/etc/ssl/cert.pem
 | `X_WOEID` | Variable | X 趋势地区，默认 `1`（全球） |
 | `YOUTUBE_API_KEY` | Secret | 使用 YouTube Data API 抓取 mostPopular；不配置则该源跳过 |
 | `YOUTUBE_REGION` | Variable | YouTube 地区代码，默认 `US` |
+| `TELEGRAM_CHANNELS` | Variable | Telegram 公开频道列表，逗号分隔，默认 `zaihuapd`（最多 5 个） |
 | `GITHUB_TOKEN` | 自动提供 | GitHub Search API 回退与配额提升，无需手动配置 |
 
 可选工具（工作流会尝试安装，失败不影响页面构建）：
