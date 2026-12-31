@@ -1,0 +1,19 @@
+【标题】欧盟选择屏给Firefox带来800万新用户
+【备选标题】
+1. Firefox新增800万用户，却因Windows提示丢了100万
+2. Mozilla CEO：欧盟DMA帮了Firefox大忙
+【摘要】Mozilla CEO安东尼·恩佐-德梅奥称，欧盟《数字市场法》的浏览器选择屏给Firefox带来超800万新用户；但Windows 11的Edge提示又让Firefox流失约100万用户。
+【封面图】drafts/images/mozilla-firefox-dma.jpg
+
+【正文】
+
+当地时间12月29日，Mozilla CEO安东尼·恩佐-德梅奥接受《财富》采访时表示，欧盟《数字市场法》为Firefox带来超过800万名新用户；在欧洲市场，Firefox份额为5%，没有类似法规的美国为3%。
+
+【配图1（内文，同时作为封面）：drafts/images/mozilla-firefox-dma.jpg】
+
+他说，苹果按DMA要求为欧洲用户增加浏览器选择界面，Firefox在欧盟各国都出现在可选名单中；曝光度提升带来了实实在在的增长。在他看来，这项法律做的，无非是提醒用户有得选。
+
+但默认设置同样能反向起作用。恩佐-德梅奥称，用户从Windows 10升级到Windows 11时，系统弹出提示称Edge“运行效果最好”，他因此“丢了一百万用户”。Mozilla的目标是2027年收入超过8亿美元。
+
+资料来源：财富、IT之家、腾讯新闻、Thurrott等。
+（配图来源：腾讯新闻转载IT之家文章配图）

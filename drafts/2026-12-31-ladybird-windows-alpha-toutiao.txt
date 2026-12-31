@@ -1,0 +1,21 @@
+【标题】Ladybird浏览器登陆Windows，独立引擎来了
+【备选标题】
+1. 独立浏览器Ladybird推出Windows版，仅支持x64
+2. 不基于Chrome火狐，Ladybird登陆Windows
+【摘要】Ladybird宣布推出Windows原生Alpha版，版本2026.53.0，面向x64电脑。Windows版与macOS、Linux使用同一套自研引擎，目前仍处早期，官方不承诺安全性。
+【封面图】drafts/images/ladybird-windows-hero.png
+
+【正文】
+
+12月30日，Ladybird浏览器宣布推出Windows原生Alpha版，版本号2026.53.0。这是该项目首次提供官方Windows安装包，目前仅支持x64电脑。
+
+【配图1（内文，同时作为封面）：drafts/images/ladybird-windows-hero.png】
+
+官方介绍，Windows版与macOS、Linux使用同一套自研引擎，用Direct3D绘制页面、在GPU上解码视频，并在沙盒中运行网页内容，还接入拼写检查、媒体控制等Windows服务。
+
+【配图2（内文）：drafts/images/ladybird-windows-blog.png】
+
+据官方此前介绍，Ladybird引擎从零构建，不基于Chromium、Gecko或WebKit。项目首个Alpha于11月23日登陆macOS和Linux，Windows版原计划更晚，因大量用户呼吁而提前。官方提醒，Windows版是三个平台中最年轻的，会有更多Bug，Alpha阶段也不对安全性作承诺，欢迎安全研究人员报告漏洞。
+
+资料来源：Ladybird官网博客、官网页面等。
+（配图为Ladybird官网页面截图）

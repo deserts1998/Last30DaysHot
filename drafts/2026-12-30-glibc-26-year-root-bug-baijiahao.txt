@@ -1,0 +1,47 @@
+【标题】潜伏26年的Linux漏洞，改个语言设置就能拿最高权限
+【备选标题】
+1. AI测德语报错，意外挖出潜伏26年的Linux漏洞
+2. 26年glibc高危漏洞已修复，这些系统要尽快更新
+【摘要】安全团队Wakefield的AI智能体在测试德语报错时，发现glibc里潜伏了26年的高危漏洞。本地用户改个环境变量，就能在su密码提示前拿到root。漏洞已在12月8日修复，但不少系统还没更新。
+【封面图】drafts/images/glibc-root-cover.png
+
+【正文】
+
+一个AI智能体在测试德语报错时，发现屏幕上多出一串不该出现的字符。顺着它往回查，安全公司Wakefield在Linux基础库glibc里挖出一个潜伏26年的漏洞：本地用户不用密码，就能拿到最高权限。
+
+起因：一句德语报错
+
+glibc是Linux最基础的C语言库。Wakefield的研究人员在Debian 12上让AI智能体测试su的报错信息：先把LANGUAGE设为de（德语）、OUTPUT_CHARSET设为UTF-7，再给su传一个无效参数。结果报错里出现本不该有的“+AA”和一串数字——正是他们写在OUTPUT_CHARSET里的标记。
+
+漏洞是怎么变成root的
+
+根因在编码转换：glibc的UTF-7转换器不直接传递空字节，而是编码成“+AA”；gettext转换翻译文本后没有让字符串正常结束，su的报错信息就会继续读入OUTPUT_CHARSET里攻击者塞入的字节。更关键的是，这段错误信息被getopt当成fprintf格式字符串，攻击者可用%n指令写内存，最终在密码提示前拿到root shell。
+
+26年是怎么算出来的
+
+漏洞的种子埋在1999年：glibc引入OUTPUT_CHARSET，允许覆盖错误信息编码；2000年glibc列出setuid程序要清除的危险环境变量清单，却漏掉它；同年9月加入的UTF-7转换器，让遗漏变得可利用；2020年两处字符集解析改动，又把可控数据放到错误信息后面。
+
+2026年11月，Wakefield提交报告；12月8日glibc发布修复。漏洞编号CVE-2026-136270，CVSS评分7.8，影响glibc 2.2到2.44。最早受影响的glibc 2.2发布于2000年11月10日，正好26年。
+
+AI智能体做了什么
+
+漏洞是在AI智能体常规测试时冒头的：智能体执行上述设置并运行su，异常输出引起团队注意；随后只花了几分钱就写出利用程序。团队在Debian、Ubuntu、RHEL、Fedora、Amazon Linux和Arch上复现，Debian 12上约两小时拿到root shell。
+
+【配图1（内文）：drafts/images/glibc-root-wakefield.png】
+
+哪些系统受影响
+
+Wakefield测试显示，Debian 11到13、Ubuntu 20.04到26.04桌面版、Amazon Linux 2023、RHEL 8和9、Fedora 45、Arch、openSUSE Leap 15.6均可被打穿；使用musl的Alpine不受影响。Ubuntu服务器版和云镜像默认没装语言包，通常不受影响；多数容器镜像也删掉了翻译文件，但官方postgres和postgis镜像装了翻译，数据库用户或能执行COPY TO PROGRAM的用户可能在容器内拿到root。
+
+现在该怎么办
+
+这不是远程漏洞：攻击者得先登录机器、控制运行环境并执行系统自带的setuid程序。但在共享主机、CI运行器、多用户构建机上风险很现实；失败通常只是程序崩溃，Ubuntu桌面版上平均一两百次尝试、几秒成功。
+
+修复已于12月8日随各发行版更新发布：补丁把OUTPUT_CHARSET加入setuid程序启动前清除的名单，并让gettext在安全执行模式下忽略它。还没更新的Debian、Ubuntu、RHEL、Fedora应尽快更新；不能更新的，至少别让不受信任的本地用户登录共享环境。
+
+结论
+
+26年的老代码、几分钱的AI利用程序、两小时拿到的root——这次不是AI“攻破”Linux，而是AI帮防守方更快翻出旧账。对普通用户，结论很简单：先更新glibc，再检查允许陌生人登录的Linux机器；对安全行业，更该记住：AI把找漏洞和写利用代码的成本一起打下来，补丁速度也得跟上。
+
+资料来源：Wakefield研究博客、glibc安全公告、The Hacker News、IT之家、FreeBuf等。
+（封面为AI生成APPSO风示意漫画；内文为Wakefield研究页面截图）
