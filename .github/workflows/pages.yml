@@ -88,10 +88,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           # Optional repository secrets. Unset secrets become empty strings and
           # the corresponding source reports "跳过" on the page.
-          REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
-          REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
-          X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
-          X_WOEID: ${{ vars.X_WOEID }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          APIFY_X_ACTOR_ID: ${{ vars.APIFY_X_ACTOR_ID }}
+          APIFY_X_COUNTRY: ${{ vars.APIFY_X_COUNTRY }}
+          APIFY_X_INPUT_JSON: ${{ vars.APIFY_X_INPUT_JSON }}
           STOCKTWITS_ACCESS_TOKEN: ${{ secrets.STOCKTWITS_ACCESS_TOKEN }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           YOUTUBE_REGION: ${{ vars.YOUTUBE_REGION }}

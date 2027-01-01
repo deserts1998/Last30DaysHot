@@ -12,9 +12,9 @@
 GitHub Actions (每 3 小时 / 手动触发)
         │
         ├─ collect.py 并发抓取所有信息源
-        │     ├─ Hacker News / Reddit / GitHub / V2EX / 掘金 / DEV
+        │     ├─ Hacker News / Lobsters / GitHub / V2EX / 掘金 / DEV
         │     ├─ Techmeme / Google News / arXiv / Polymarket
-        │     └─ Bluesky / Telegram / StockTwits / Digg / YouTube / X（可选）
+        │     └─ Bluesky / Telegram / StockTwits / Digg / YouTube / X（Apify，可选）
         ├─ 生成 site/index.html（内嵌数据，无外部 CDN）
         ├─ 生成 site/data.json（供程序读取）
         ├─ 写入 site/history/ 快照并提交到 snapshots 分支（保留 14 天）
@@ -68,7 +68,7 @@ python3.12 collect.py --output site --history-dir ~/.cache/last30dayshot-history
 | 信息源 | 抓取方式 | 是否需要密钥 |
 |---|---|---|
 | Hacker News | Algolia API · Front Page | 否 |
-| Reddit | r/all 热榜（OAuth / shreddit / old.reddit HTML / JSON / Atom RSS 多级回退） | 否；可选 OAuth 提升 Actions 成功率 |
+| Lobsters | hottest.json 热榜 | 否 |
 | GitHub Trending | Trending 页面 + Search API 回退 | 否（Actions 自带 `GITHUB_TOKEN`） |
 | V2EX | V2EX API v1 · 热门主题 | 否 |
 | 掘金 | content_api 热榜榜单 | 否 |
@@ -82,11 +82,11 @@ python3.12 collect.py --output site --history-dir ~/.cache/last30dayshot-history
 | StockTwits | Trending Symbols API | 是：`STOCKTWITS_ACCESS_TOKEN` |
 | Digg | `digg-pp-cli top`（Actions 中自动尝试安装，失败则跳过） | 否 |
 | YouTube | YouTube Data API v3 · mostPopular | 是：`YOUTUBE_API_KEY` |
-| X | X API 趋势话题 | 是：`X_BEARER_TOKEN` |
+| X | Apify Actor（默认 `maged120/twitter-trends`）· 趋势话题 | 是：`APIFY_TOKEN` |
 
 需要 ScrapeCreators、平台登录或专项配置的源（TikTok、Instagram、Threads、Pinterest、小红书、Truth Social、LinkedIn、Trustpilot、Amazon 等）没有通用公开热榜，页面底部会列出其未启用原因。
 
-> Reddit、V2EX、Google News、Polymarket、Bluesky、Telegram 等站点对数据中心 IP 的放行策略会变化。若某个源在 Actions 中失败，页面会如实显示，不会伪造数据。Reddit 匿名回退链（old.reddit HTML / RSS、浏览器请求头）与 Telegram 公开频道抓取方式参考了开源项目 Horizon。
+> V2EX、Google News、Polymarket、Bluesky、Telegram 等站点对数据中心 IP 的放行策略会变化。若某个源在 Actions 中失败，页面会如实显示，不会伪造数据。Telegram 公开频道抓取方式参考了开源项目 Horizon。
 
 ## 本地运行
 
@@ -130,10 +130,11 @@ export SSL_CERT_FILE=/etc/ssl/cert.pem
 
 | 名称 | 类型 | 作用 |
 |---|---|---|
-| `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` | Secret | 用 Reddit 官方 OAuth 抓取 r/all hot；数据中心 IP 上比无密钥方式稳定。在 reddit.com/prefs/apps 创建 “script” 应用即可获得 | 
+| `APIFY_TOKEN` | Secret | 启用 Apify 抓取 X 趋势话题 |
+| `APIFY_X_ACTOR_ID` | Variable | 可选，Apify Actor ID，默认 `maged120/twitter-trends` |
+| `APIFY_X_COUNTRY` | Variable | 可选，默认 Actor 的国家 slug（如 `united-states`），留空为全球 |
+| `APIFY_X_INPUT_JSON` | Variable | 可选，自定义 Actor 的 JSON 输入覆盖（对象） |
 | `STOCKTWITS_ACCESS_TOKEN` | Secret | 启用 StockTwits 热门标的 |
-| `X_BEARER_TOKEN` | Secret | 启用 X 趋势话题抓取 |
-| `X_WOEID` | Variable | X 趋势地区，默认 `1`（全球） |
 | `YOUTUBE_API_KEY` | Secret | 使用 YouTube Data API 抓取 mostPopular；不配置则该源跳过 |
 | `YOUTUBE_REGION` | Variable | YouTube 地区代码，默认 `US` |
 | `TELEGRAM_CHANNELS` | Variable | Telegram 公开频道列表，逗号分隔，默认 `zaihuapd`（最多 5 个） |
@@ -148,8 +149,8 @@ npx -y @mvanhorn/printing-press-library install digg --cli-only
 
 ### 密钥获取方式
 
-- **Reddit OAuth（可选，推荐）**：登录 Reddit，打开 <https://www.reddit.com/prefs/apps>，点击 “create another app”，类型选 **script**，redirect uri 填 `http://localhost:8080`（不会被使用）。创建后，应用名下方的字符串是 `REDDIT_CLIENT_ID`，`secret` 字段是 `REDDIT_CLIENT_SECRET`。不配置时页面会尝试无密钥访问；GitHub Actions 的数据中心 IP 通常会被 Reddit 返回 403，此时页面会显示失败。
-- **X**：在 <https://developer.x.com> 创建 Project/App，生成 **Bearer Token**，填入 `X_BEARER_TOKEN`。`X_WOEID` 是趋势地区代码，默认 `1` 表示全球。
+- **Lobsters（免密钥）**：直接读取 <https://lobste.rs/hottest.json>，无需配置。
+- **X（Apify，可选）**：在 [Apify Console](https://console.apify.com/) 注册并登录，打开 Settings → API & integrations 复制个人 API Token，填入 `APIFY_TOKEN`（本地 `.env` 或 GitHub Secret）。默认使用 Actor `maged120/twitter-trends`（Apify Store：<https://apify.com/maged120/twitter-trends>），输入 `{"limit": 25}`（可选 `country`，留空为全球），输出字段为 `position / trend / tweets / ...`。该 Actor 按结果计费，使用前请确认 Apify 套餐价格；不配置 token 时该源跳过。若要换 Actor，用 `APIFY_X_ACTOR_ID=owner/actor-name`（或 `owner~actor-name`）；默认 Actor 可用 `APIFY_X_COUNTRY` 指定国家 slug；自定义 Actor 可用 `APIFY_X_INPUT_JSON` 覆盖默认输入 JSON。
 - **YouTube**：在 [Google Cloud Console](https://console.cloud.google.com/) 创建项目，启用 **YouTube Data API v3**，然后在 “Credentials → API key” 创建 Key，填入 `YOUTUBE_API_KEY`。`mostPopular` 每次只消耗 1 个配额单位，免费额度足够每 3 小时更新一次；`YOUTUBE_REGION` 默认 `US`。
 - **StockTwits**：在 StockTwits 开发者平台创建应用并获取 OAuth Access Token，填入 `STOCKTWITS_ACCESS_TOKEN`；不配置则跳过该源。
 - **GitHub Search API**：工作流自动使用 `GITHUB_TOKEN`，不需要配置。

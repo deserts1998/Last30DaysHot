@@ -6,14 +6,13 @@ on failure. The runner isolates every source so one broken upstream never takes
 the whole page down.
 
 Endpoints and parsing strategies follow the corresponding modules in
-mvanhorn/last30days-skill (lib/hackernews.py, reddit_listing.py, juejin.py,
+mvanhorn/last30days-skill (lib/hackernews.py, lobsters.py (adapted), juejin.py,
 v2ex.py, devto.py, polymarket.py, bluesky.py, arxiv.py, techmeme.py, digg.py,
 github.py, news_rss.py, youtube_yt.py), trimmed down to topic-less hot lists.
 """
 
 from __future__ import annotations
 
-import base64
 import html
 import json
 import os
@@ -260,6 +259,53 @@ def http_json(
         raise SourceError("invalid JSON response") from exc
 
 
+def http_post_json(
+    url: str,
+    payload: Any,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout: float = 60.0,
+    attempts: int = 1,
+) -> Any:
+    """POST a JSON payload and parse the JSON response."""
+    body = json.dumps(payload).encode("utf-8")
+    req_headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    }
+    if headers:
+        req_headers.update(headers)
+    attempts = max(1, int(attempts))
+    last_error: BaseException | None = None
+    for attempt in range(attempts):
+        try:
+            req = urllib.request.Request(url, data=body, headers=req_headers, method="POST")
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read(MAX_RESPONSE_BYTES + 1)
+                if len(raw) > MAX_RESPONSE_BYTES:
+                    raise SourceError(f"{_host_path(url)} response too large")
+                charset = resp.headers.get_content_charset() or "utf-8"
+                try:
+                    return json.loads(raw.decode(charset, errors="replace"))
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise SourceError("invalid JSON response") from exc
+        except urllib.error.HTTPError as exc:
+            last_error = exc
+            retryable = exc.code == 429 or 500 <= exc.code < 600
+            if not retryable or attempt == attempts - 1:
+                raise SourceError(_error_detail(exc)) from exc
+        except SourceError:
+            raise
+        except Exception as exc:
+            last_error = exc
+            if attempt == attempts - 1:
+                raise SourceError(_error_detail(exc)) from exc
+        time.sleep(0.8 * (attempt + 1))
+    raise SourceError(_error_detail(last_error or RuntimeError("request failed")))
+
+
 def make_item(
     source: str,
     title: Any,
@@ -489,15 +535,9 @@ def fetch_github() -> list[dict[str, Any]]:
 
 
 # --------------------------------------------------------------------------- #
-# Reddit (shreddit HTML / hot JSON / Atom RSS, same keyless ladder as last30days)
+# Shared RSS/XML helpers (used by Techmeme, Google News, arXiv)
 # --------------------------------------------------------------------------- #
 
-_TAG_BODY = r'(?:"[^"]*"|\'[^\']*\'|[^>"\'])*'
-_POST_CARD = re.compile(rf"<shreddit-post(?=[\s>]){_TAG_BODY}>", re.IGNORECASE)
-_TAG_ATTR = re.compile(
-    r'(?<![A-Za-z0-9_.:-])([A-Za-z_:][A-Za-z0-9_.:-]*)'
-    r'(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'=<>`]+)))?'
-)
 _RSS_NS = {"a": "http://www.w3.org/2005/Atom"}
 
 
@@ -511,139 +551,46 @@ def _xml_fromstring(text: str, label: str) -> ET.Element:
         raise SourceError(f"invalid {label} XML") from exc
 
 
-def _tag_attr(tag: str, name: str) -> str | None:
-    wanted = name.lower()
-    body = tag.strip()
-    if body.endswith(">"):
-        body = body[:-1].rstrip()
-        if body.endswith("/"):
-            body = body[:-1]
-    head = re.match(r"^<\s*[^\s>/]+", body)
-    if head:
-        body = body[head.end():]
-    for match in _TAG_ATTR.finditer(body):
-        if match.group(1).lower() != wanted:
-            continue
-        raw = match.group(2) if match.group(2) is not None else (
-            match.group(3) if match.group(3) is not None else match.group(4)
-        )
-        if raw is not None:
-            return html.unescape(raw)
-    return None
-
-
-REDDIT_BROWSER_UA = (
+BROWSER_UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
 )
-REDDIT_HEADERS = {
-    "User-Agent": REDDIT_BROWSER_UA,
-    "Accept-Language": "en-US,en;q=0.9",
-    "Referer": "https://www.reddit.com/",
-}
 
 
-class _OldRedditParser(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.things: list[dict[str, Any]] = []
-        self._thing: dict[str, Any] | None = None
-        self._depth = 0
-        self._capture: str | None = None
-        self._buf: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag == "div":
-            if self._thing is not None:
-                self._depth += 1
-            else:
-                values = dict(attrs)
-                classes = (values.get("class") or "").split()
-                if "thing" in classes and "link" in classes and values.get("data-fullname"):
-                    self._thing = {"attrs": values}
-                    self._depth = 0
-            return
-        if self._thing is None:
-            return
-        values = dict(attrs)
-        if tag == "a":
-            classes = (values.get("class") or "").split()
-            if "title" in classes and "title" not in self._thing:
-                self._thing["title_href"] = values.get("href") or ""
-                self._capture = "title"
-                self._buf = []
-            elif "comments" in classes and "comments" not in self._thing:
-                self._capture = "comments"
-                self._buf = []
-        elif tag == "time" and not self._thing.get("time_datetime"):
-            self._thing["time_datetime"] = values.get("datetime") or ""
-
-    def handle_data(self, data: str) -> None:
-        if self._capture is not None:
-            self._buf.append(data)
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "a" and self._capture is not None and self._thing is not None:
-            self._thing[self._capture] = _clean_text("".join(self._buf))
-            self._capture = None
-            self._buf = []
-        if tag == "div" and self._thing is not None:
-            if self._depth == 0:
-                self.things.append(self._thing)
-                self._thing = None
-            else:
-                self._depth -= 1
+# --------------------------------------------------------------------------- #
+# Lobsters (public hottest.json, keyless)
+# --------------------------------------------------------------------------- #
 
 
-def parse_reddit_old_html(html_text: str) -> list[dict[str, Any]]:
-    parser = _OldRedditParser()
-    try:
-        parser.feed(html_text or "")
-        parser.close()
-    except Exception:
-        return []
+def parse_lobsters(data: Any) -> list[dict[str, Any]]:
+    if not isinstance(data, list):
+        raise SourceError("unexpected Lobsters response shape")
     items: list[dict[str, Any] | None] = []
-    for thing in parser.things:
-        attrs = thing.get("attrs") or {}
-        fullname = str(attrs.get("data-fullname") or "")
-        post_id = fullname.removeprefix("t3_")
-        title = str(thing.get("title") or "")
-        if not post_id or not title:
+    for index, row in enumerate(data[:30]):
+        if not isinstance(row, dict):
             continue
-        permalink = str(attrs.get("data-permalink") or "")
-        if not permalink.startswith("/"):
-            title_href = str(thing.get("title_href") or "")
-            if title_href.startswith("/"):
-                permalink = title_href
-            else:
-                permalink = f"/r/{attrs.get('data-subreddit') or 'all'}/comments/{post_id}/"
-        url = f"https://www.reddit.com{permalink}"
-        score = _first_int(str(attrs.get("data-score") or "0"))
-        comments = _first_int(str(thing.get("comments") or ""))
-        subreddit = str(attrs.get("data-subreddit") or "")
-        author = str(attrs.get("data-author") or "")
-        published = ""
-        raw_timestamp = attrs.get("data-timestamp")
-        if raw_timestamp:
-            try:
-                timestamp = float(str(raw_timestamp))
-                if timestamp > 1e11:
-                    timestamp /= 1000.0
-                published = _iso_date(timestamp)
-            except ValueError:
-                pass
-        if not published and thing.get("time_datetime"):
-            published = _iso_date(thing.get("time_datetime"))
+        title = row.get("title") or ""
+        url = row.get("url") or row.get("short_id_url") or row.get("comments_url") or ""
+        score = _to_int(row.get("score"))
+        comments = _to_int(row.get("comment_count"))
+        tags = row.get("tags") if isinstance(row.get("tags"), list) else []
+        metrics = []
+        if score:
+            metrics.append(f"{fmt_int(score)} 分")
+        metrics.append(f"{fmt_int(comments)} 评论")
         items.append(
             make_item(
-                "reddit",
+                "lobsters",
                 title,
                 url,
-                author="" if author in ("[deleted]", "[removed]") else author,
-                container=f"r/{subreddit}" if subreddit else "r/all",
-                published=published,
-                metrics=[f"{fmt_int(score)} 赞", f"{fmt_int(comments)} 评论"],
-                hot=score,
+                author=row.get("submitter_user") or "",
+                container="Lobsters",
+                published=row.get("created_at"),
+                metrics=metrics,
+                summary=row.get("description_plain") or row.get("description") or "",
+                tags=tags,
+                hot=float(score) if score else float(100 - index),
+                discuss_url=row.get("comments_url") or row.get("short_id_url") or "",
             )
         )
     cleaned = [it for it in items if it]
@@ -651,182 +598,9 @@ def parse_reddit_old_html(html_text: str) -> list[dict[str, Any]]:
     return cleaned
 
 
-def parse_reddit_shreddit(html_text: str) -> list[dict[str, Any]]:
-    items: list[dict[str, Any] | None] = []
-    for match in _POST_CARD.finditer(html_text or ""):
-        tag = match.group(0)
-        permalink = _tag_attr(tag, "permalink") or ""
-        if "/comments/" not in permalink:
-            continue
-        title = _tag_attr(tag, "post-title") or ""
-        score = _first_int(_tag_attr(tag, "score") or "")
-        comments = _first_int(_tag_attr(tag, "comment-count") or "")
-        subreddit = _tag_attr(tag, "subreddit-name") or ""
-        author = _tag_attr(tag, "author") or ""
-        created = _tag_attr(tag, "created-timestamp") or ""
-        url = permalink if permalink.startswith("http") else f"https://www.reddit.com{permalink}"
-        items.append(
-            make_item(
-                "reddit",
-                title,
-                url,
-                author="" if author in ("[deleted]", "[removed]") else author,
-                container=f"r/{subreddit}" if subreddit else "r/all",
-                published=created,
-                metrics=[f"{fmt_int(score)} 赞", f"{fmt_int(comments)} 评论"],
-                hot=score,
-            )
-        )
-    cleaned = [it for it in items if it]
-    cleaned.sort(key=lambda it: -it["hot"])
-    return cleaned
-
-
-def parse_reddit_json(text: str) -> list[dict[str, Any]]:
-    try:
-        data = json.loads(text)
-    except (json.JSONDecodeError, ValueError) as exc:
-        raise SourceError("invalid Reddit JSON") from exc
-    children = ((data.get("data") or {}).get("children")) if isinstance(data, dict) else None
-    if not isinstance(children, list):
-        raise SourceError("unexpected Reddit JSON shape")
-    items: list[dict[str, Any] | None] = []
-    for child in children:
-        post = child.get("data") if isinstance(child, dict) else None
-        if (
-            not isinstance(post, dict)
-            or post.get("stickied")
-            or post.get("promoted")
-            or post.get("is_created_from_ads_ui")
-        ):
-            continue
-        permalink = post.get("permalink") or ""
-        url = post.get("url") or (f"https://www.reddit.com{permalink}" if permalink else "")
-        if permalink.startswith("/"):
-            url = f"https://www.reddit.com{permalink}"
-        score = _to_int(post.get("score"))
-        comments = _to_int(post.get("num_comments"))
-        subreddit = post.get("subreddit") or ""
-        flair = post.get("link_flair_text") or ""
-        items.append(
-            make_item(
-                "reddit",
-                post.get("title") or "",
-                url,
-                author=post.get("author") or "",
-                container=f"r/{subreddit}" if subreddit else "r/all",
-                published=post.get("created_utc"),
-                metrics=[f"{fmt_int(score)} 赞", f"{fmt_int(comments)} 评论"],
-                summary=post.get("selftext") or "",
-                tags=[flair] if flair else [],
-                hot=score,
-            )
-        )
-    cleaned = [it for it in items if it]
-    cleaned.sort(key=lambda it: -it["hot"])
-    return cleaned
-
-
-def parse_reddit_rss(text: str) -> list[dict[str, Any]]:
-    root = _xml_fromstring(text, "Reddit RSS")
-    entries = root.findall("a:entry", _RSS_NS)
-    if not entries:
-        return []
-    items: list[dict[str, Any] | None] = []
-    for index, entry in enumerate(entries[:40]):
-        title = _clean_text(entry.findtext("a:title", default="", namespaces=_RSS_NS))
-        link_node = entry.find("a:link", _RSS_NS)
-        link = link_node.get("href") if link_node is not None else ""
-        author = entry.findtext("a:author/a:name", default="", namespaces=_RSS_NS)
-        updated = entry.findtext("a:updated", default="", namespaces=_RSS_NS)
-        category = entry.find("a:category", _RSS_NS)
-        label = (category.get("label") or category.get("term") or "") if category is not None else ""
-        items.append(
-            make_item(
-                "reddit",
-                title,
-                link,
-                author=author,
-                container=label or "r/all",
-                published=updated,
-                metrics=[],
-                hot=float(100 - index),
-            )
-        )
-    return [it for it in items if it]
-
-
-def _reddit_oauth_token(client_id: str, client_secret: str) -> str:
-    basic = base64.b64encode(f"{client_id}:{client_secret}".encode("utf-8")).decode("ascii")
-    body = urllib.parse.urlencode({"grant_type": "client_credentials"}).encode("ascii")
-    request = urllib.request.Request(
-        "https://www.reddit.com/api/v1/access_token",
-        data=body,
-        headers={
-            "Authorization": f"Basic {basic}",
-            "User-Agent": USER_AGENT,
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json",
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=12) as response:
-            data = json.loads(response.read(1_000_000).decode("utf-8"))
-    except Exception as exc:
-        raise SourceError(f"OAuth token: {_error_detail(exc)}") from exc
-    token = data.get("access_token") if isinstance(data, dict) else None
-    if not token:
-        raise SourceError("OAuth token: response has no access_token")
-    return str(token)
-
-
-def fetch_reddit() -> list[dict[str, Any]]:
-    errors: list[str] = []
-    client_id = (os.environ.get("REDDIT_CLIENT_ID") or "").strip()
-    client_secret = (os.environ.get("REDDIT_CLIENT_SECRET") or "").strip()
-    if client_id and client_secret:
-        try:
-            token = _reddit_oauth_token(client_id, client_secret)
-            text = http_get(
-                "https://oauth.reddit.com/r/all/hot?limit=50&raw_json=1",
-                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-                timeout=15,
-                attempts=1,
-                accept="application/json",
-            )
-            items = parse_reddit_json(text)
-            if items:
-                return _finalize("reddit", items, limit=30)
-            errors.append("OAuth: no posts parsed")
-        except Exception as exc:
-            errors.append(f"OAuth: {_error_detail(exc)}")
-    attempts = [
-        ("https://www.reddit.com/r/all/hot/", "shreddit", "text/html"),
-        ("https://old.reddit.com/r/all/hot/", "old_html", "text/html"),
-        ("https://www.reddit.com/r/all/hot.json?limit=50&raw_json=1", "json", "application/json"),
-        ("https://old.reddit.com/r/all/hot.json?limit=50&raw_json=1", "json", "application/json"),
-        ("https://www.reddit.com/r/all/hot/.rss", "rss", "application/atom+xml"),
-        ("https://old.reddit.com/r/all/hot/.rss", "rss", "application/atom+xml"),
-    ]
-    for url, kind, accept in attempts:
-        try:
-            headers = {**REDDIT_HEADERS, "Accept": accept}
-            text = http_get(url, headers=headers, timeout=8, attempts=1, accept=accept)
-            if kind == "shreddit":
-                items = parse_reddit_shreddit(text)
-            elif kind == "old_html":
-                items = parse_reddit_old_html(text)
-            elif kind == "json":
-                items = parse_reddit_json(text)
-            else:
-                items = parse_reddit_rss(text)
-            if items:
-                return _finalize("reddit", items, limit=30)
-            errors.append(f"{_host_path(url)}: no posts parsed")
-        except Exception as exc:
-            errors.append(f"{_host_path(url)}: {_error_detail(exc)}")
-    raise SourceError(" | ".join(errors))
+def fetch_lobsters() -> list[dict[str, Any]]:
+    data = http_json("https://lobste.rs/hottest.json", timeout=20)
+    return _finalize("lobsters", parse_lobsters(data), limit=30)
 
 
 # --------------------------------------------------------------------------- #
@@ -1546,7 +1320,7 @@ def fetch_telegram() -> list[dict[str, Any]]:
         raise SourceError("TELEGRAM_CHANNELS 中没有合法的公开频道名")
     items: list[dict[str, Any]] = []
     errors: list[str] = []
-    headers = {"User-Agent": REDDIT_BROWSER_UA, "Accept": "text/html,application/xhtml+xml"}
+    headers = {"User-Agent": BROWSER_UA, "Accept": "text/html,application/xhtml+xml"}
     for channel in channels[:5]:
         last_error: Exception | None = None
         for base in TELEGRAM_BASES:
@@ -1782,23 +1556,61 @@ def fetch_youtube() -> list[dict[str, Any]]:
 
 
 # --------------------------------------------------------------------------- #
-# X (trending topics via X API bearer token; optional credential)
+# X / Twitter trends via Apify Actor (requires APIFY_TOKEN)
 # --------------------------------------------------------------------------- #
 
+DEFAULT_APIFY_X_ACTOR = "maged120/twitter-trends"
 
-def parse_x_trends(rows: list[Any]) -> list[dict[str, Any]]:
+
+def _apify_count(value: Any) -> int:
+    if value is None or isinstance(value, bool):
+        return 0
+    if isinstance(value, (int, float)):
+        return _to_int(value)
+    text = _clean_text(value).lower().replace(",", "")
+    match = re.search(r"(\d+(?:\.\d+)?)\s*([kmb])?", text)
+    if not match:
+        return 0
+    multiplier = {"k": 1_000, "m": 1_000_000, "b": 1_000_000_000}.get(match.group(2) or "", 1)
+    try:
+        return int(float(match.group(1)) * multiplier)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def parse_apify_x_trends(rows: list[Any]) -> list[dict[str, Any]]:
     items: list[dict[str, Any] | None] = []
     for index, row in enumerate(rows[:25]):
         if not isinstance(row, dict):
             continue
-        name = _clean_text(row.get("trend_name") or row.get("name") or "")
+        name = _clean_text(
+            row.get("trend")
+            or row.get("trend_name")
+            or row.get("name")
+            or row.get("title")
+            or ""
+        )
         if not name:
             continue
-        count = _to_int(row.get("tweet_count") or row.get("tweet_volume"))
-        link = _safe_url(row.get("url") or "") or (
+        raw_count = row.get("tweets")
+        if raw_count in (None, ""):
+            raw_count = (
+                row.get("tweetVolume")
+                or row.get("tweet_count")
+                or row.get("volume")
+                or row.get("postCount")
+            )
+        count = _apify_count(raw_count)
+        link = _safe_url(row.get("url") or row.get("tweetSearchUrl") or row.get("searchUrl") or "") or (
             "https://x.com/search?q=" + urllib.parse.quote(name)
         )
-        metrics = [f"{fmt_int(count)} 推文"] if count else []
+        position = _to_int(row.get("position") or row.get("rank"))
+        metrics = []
+        if count:
+            metrics.append(f"{fmt_int(count)} 推文")
+        elif isinstance(raw_count, str) and raw_count.strip():
+            metrics.append(_truncate(raw_count, 30))
+        hot = float(count) if count else float(max(1, 100 - (position or index + 1)))
         items.append(
             make_item(
                 "x",
@@ -1806,46 +1618,53 @@ def parse_x_trends(rows: list[Any]) -> list[dict[str, Any]]:
                 link,
                 container="趋势",
                 metrics=metrics,
-                hot=float(count) if count else float(100 - index),
+                summary=row.get("description") or row.get("metaDescription") or "",
+                hot=hot,
             )
         )
     return [it for it in items if it]
 
 
-def _x_trend_rows(data: Any) -> list[Any]:
-    if isinstance(data, dict) and isinstance(data.get("data"), list):
-        return data["data"]
-    if isinstance(data, list):
-        if data and isinstance(data[0], dict) and isinstance(data[0].get("trends"), list):
-            return data[0]["trends"]
-        return data
-    return []
-
-
 def fetch_x() -> list[dict[str, Any]]:
-    token = (os.environ.get("X_BEARER_TOKEN") or "").strip()
+    token = (os.environ.get("APIFY_TOKEN") or "").strip()
     if not token:
-        raise SourceSkipped("未配置 X_BEARER_TOKEN（X 趋势接口需要访问令牌）")
-    woeid = (os.environ.get("X_WOEID") or "1").strip() or "1"
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-    errors: list[str] = []
-    endpoints = [
-        f"https://api.x.com/2/trends/by/woeid/{urllib.parse.quote(woeid)}?max_trends=25",
-        f"https://api.twitter.com/2/trends/by/woeid/{urllib.parse.quote(woeid)}?max_trends=25",
-        f"https://api.x.com/1.1/trends/place.json?id={urllib.parse.quote(woeid)}",
-        f"https://api.twitter.com/1.1/trends/place.json?id={urllib.parse.quote(woeid)}",
-    ]
-    for url in endpoints:
+        raise SourceSkipped("未配置 APIFY_TOKEN（X 趋势改由 Apify Actor 抓取）")
+    actor_id = (os.environ.get("APIFY_X_ACTOR_ID") or DEFAULT_APIFY_X_ACTOR).strip() or DEFAULT_APIFY_X_ACTOR
+    actor_segment = urllib.parse.quote(actor_id.replace("/", "~"), safe="~_")
+    payload: dict[str, Any] = {"limit": 25}
+    country = (os.environ.get("APIFY_X_COUNTRY") or "").strip()
+    if country:
+        payload["country"] = country
+    raw_input = (os.environ.get("APIFY_X_INPUT_JSON") or "").strip()
+    if raw_input:
         try:
-            data = http_json(url, headers=headers, timeout=15, attempts=1)
-            rows = _x_trend_rows(data)
-            items = parse_x_trends(rows)
-            if items:
-                return _finalize("x", items, limit=25)
-            errors.append(f"{_host_path(url)}: empty trends")
-        except Exception as exc:
-            errors.append(f"{_host_path(url)}: {_error_detail(exc)}")
-    raise SourceError(" | ".join(errors))
+            override = json.loads(raw_input)
+        except json.JSONDecodeError as exc:
+            raise SourceError("APIFY_X_INPUT_JSON 不是合法 JSON") from exc
+        if not isinstance(override, dict):
+            raise SourceError("APIFY_X_INPUT_JSON 必须是 JSON 对象")
+        payload.update(override)
+    url = (
+        f"https://api.apify.com/v2/acts/{actor_segment}/run-sync-get-dataset-items"
+        "?timeout=120"
+    )
+    data = http_post_json(
+        url,
+        payload,
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=130,
+        attempts=1,
+    )
+    if isinstance(data, list):
+        rows = data
+    elif isinstance(data, dict) and isinstance(data.get("items"), list):
+        rows = data["items"]
+    else:
+        raise SourceError("unexpected Apify dataset response shape")
+    items = parse_apify_x_trends(rows)
+    if not items:
+        raise SourceError("Apify returned no trends")
+    return _finalize("x", items, limit=25)
 
 
 # --------------------------------------------------------------------------- #
@@ -1863,13 +1682,13 @@ FETCHERS: list[dict[str, Any]] = [
         "fetch": fetch_hackernews,
     },
     {
-        "id": "reddit",
-        "name": "Reddit",
-        "kind": "综合社区",
-        "home": "https://www.reddit.com/r/all/hot/",
-        "method": "r/all 热榜（shreddit / old.reddit / JSON / RSS 多级回退）",
-        "hint": "Reddit 常拦截数据中心 IP；建议配置 OAuth Secrets，Actions 中若失败可查看错误详情",
-        "fetch": fetch_reddit,
+        "id": "lobsters",
+        "name": "Lobsters",
+        "kind": "科技社区",
+        "home": "https://lobste.rs/",
+        "method": "hottest.json · 热门链接",
+        "hint": "Keyless；若失败可稍后重试",
+        "fetch": fetch_lobsters,
     },
     {
         "id": "github",
@@ -1993,8 +1812,8 @@ FETCHERS: list[dict[str, Any]] = [
         "name": "X",
         "kind": "社交网络",
         "home": "https://x.com/",
-        "method": "X API · 趋势话题（需 X_BEARER_TOKEN）",
-        "hint": "可选：在仓库 Secrets 配置 X_BEARER_TOKEN",
+        "method": "Apify Actor · 趋势话题（需 APIFY_TOKEN）",
+        "hint": "可选：配置 APIFY_TOKEN；默认 Actor maged120/twitter-trends，可用 APIFY_X_ACTOR_ID / APIFY_X_COUNTRY 覆盖",
         "fetch": fetch_x,
     },
 ]
