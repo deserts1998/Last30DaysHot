@@ -1,0 +1,31 @@
+【标题】Grok 5发布：跑分第四，部分任务成本不到对手一半
+【备选标题】
+1. Grok 5上线：工程基准反超Opus，综合跑分仅第四
+2. 马斯克新模型Grok 5发布，API测试期半价
+【摘要】SpaceXSI发布Grok 5测试版：Artificial Analysis智能指数排第四，但工程/代码基准和成本有亮点；API标准价每百万输入2美元、输出6美元，测试期五折。
+【封面图】drafts/images/grok5-card.png
+
+【正文】
+
+马斯克旗下SpaceX Super Intelligence在2026年最后一天放出Grok 5测试版。它没有拿下榜首：Artificial Analysis智能指数排第四，落后Claude Opus 5.6、Fable 5.2和GPT-6.3 Astra，略高于Gemini 4 Neon；但价格和工程场景是它的两张牌。
+
+跑分第四，工程是长板
+
+官方介绍，Grok 5是一个1.8万亿参数的循环Transformer模型，用100万亿Token训练，在新C++栈上跑了22万块NVIDIA GPU、训练11天。官方给出的测试里，它在SpaceX GNC工程评测拿到94.8%（Grok 4.7为33.1%），TeslaBench 85.3%，超过Claude Opus 5.6的82.7%和GPT-6.3 Astra的82.0%；CodeBench 4.1为67.5%，与GPT-6.3的67.7%接近。但在HLE-Diamond上只有60.2%，落后Opus 5.6的75.9%和GPT-6.3的73.9%。
+
+【配图1（内文）：drafts/images/grok5-page.png】
+
+价格是杀手锏
+
+Grok 5标准API定价为每百万输入Token 2美元、输出6美元、缓存0.2美元；测试期五折，并提供更高用量上限；1M长上下文会在测试期后以3倍标准价提供。官方称，在CodeBench 4.1上每任务成本4.27美元，而Opus 5.6为15.62美元；AA Briefcase上7.93美元，GPT-6.3 Astra为17.58美元、Opus 5.6为22.29美元；OfficeQA Pro V2上3.13美元，Gemini 4 Neon约5美元、Fable 5.2约8美元。以上是厂商口径，和第三方评测会有差异。
+
+谁该关注
+
+Grok 5目前是测试版，面向Ultra订阅用户和受邀测试者，企业客户需联系销售；官方称在Grok Bot里每轮速度快25%-40%，首条回复快约60%。如果你是做工程、代码代理、长上下文任务的团队，它值得申请测试；但综合推理和知识问答仍要看Opus 5.6、GPT-6.3 Astra，且测试期五折结束后性价比会收窄。
+
+结论
+
+Grok 5不是“最强模型”，而是把工程/代码能力和低价打成组合拳的挑战者。对成本敏感的开发者，它可能比榜首模型更实用；对普通用户，等正式版价格、模型卡和独立评测出来再判断也不迟。
+
+资料来源：SpaceX Super Intelligence官网、Artificial Analysis、9to5Mac、Techmeme等。
+（封面为SpaceX Super Intelligence官方主视觉；内文为官网页面截图）
