@@ -1,0 +1,49 @@
+【标题】SSH私钥别放笔记本，短期证书和硬件密钥怎么选
+【备选标题】
+1. SSH私钥放笔记本有多危险？3步换成硬件签名
+2. 每天领12小时SSH证书，把私钥从笔记本移走
+【摘要】12月30日后量子密码声明把P-256、Ed25519列入加速淘汰清单。一名开发者发现自己的SSH密钥全是这些类型，于是把长期私钥移出笔记本，改用硬件签名和12小时短期证书。本文用3步拆解做法与边界。
+【封面图】drafts/images/ssh-keys-off-laptop-cover.png
+
+【正文】
+
+12月30日，美国NSA、CISA、NIST等机构发布后量子密码后续声明，将P-256、Ed25519等列入加速淘汰范围。开发者Gavin Carothers检查发现自己的SSH密钥全是这类算法，于是把长期私钥移出笔记本，改用硬件芯片签名加12小时短期证书。适合常用SSH连服务器、担心本机脚本偷密钥的开发者。
+
+先分清两种做法
+
+普通SSH密钥是~/.ssh里的文件，任何以你身份运行的脚本都能复制，且长期有效；换电脑或丢电脑还要逐台改authorized_keys。硬件隔离密钥把私钥生成在安全芯片内（如iPhone Secure Enclave、YubiKey），签名在芯片内完成，私钥字节不出芯片。
+
+短期SSH证书让服务器只在authorized_keys放一行CA公钥（cert-authority,principals="用户名" ...），每次用临时密钥换取短有效期证书，作者默认12小时，到期自动失效。OpenSSH原生支持，无需root或企业身份服务器。
+
+【配图1（内文）：drafts/images/ssh-keys-off-laptop-cert.png】
+原作者博客截图：用“访客名单”和“12小时访客证”比喻普通SSH密钥与短期SSH证书（2026-12-31）。
+
+第一步，盘点现有密钥和算法
+
+作者Mac上的SSH密钥和本地签名原语全是P-256、Ed25519或RSA；按他引述的声明，P-256、Ed25519在加速淘汰清单内，P-384、P-521过渡期更长，方向是ML-KEM/ML-DSA。可先运行ls -l ~/.ssh，再用ssh-keygen -l -f ~/.ssh/你的密钥查看类型和指纹。长期放在开发机的私钥优先迁移。
+
+第二步，服务器只认CA，不再逐台管公钥
+
+在服务器~/.ssh/authorized_keys加一行：cert-authority,principals="你的用户名" 加CA公钥。只放CA公钥，绝不能放CA私钥。作者示例用的是后量子混合算法，公钥约3600字符，但只需粘贴一次。个人GitHub、GitLab暂不支持用户CA证书，仍靠硬件代理签名；CA证书主要解决自有服务器和内网机器。
+
+第三步，每天领一张12小时通行证
+
+做法是：笔记本在内存生成一次性密钥对，请手机或硬件设备签发12小时证书，Face ID批准一次；当天ssh全速执行，到期自动失效。恶意脚本最多拿到一张今晚过期的证书，而非长期根密钥。示例（Pocket Signer，作者环境，发布时TestFlight审核中）：pocket-signer cert mint --principals "$USER" --type p384 --valid-for 12h --out ~/.ssh/id_pocket_daily --load-agent。不用它也可选YubiKey、FIDO2或Secure Enclave，并准备两把硬件令牌。
+
+【配图2（内文）：drafts/images/ssh-keys-off-laptop-phone.png】
+原作者博客截图：Pocket Signer在iPhone安全隔区中的密钥列表，含ssh-mldsa87-p384等算法（2026-12-31）。
+
+边界和风险
+
+作者是Pocket Signer开发者，测试环境为macOS和iPhone Air（iOS 27.2.1）；不同系统或sshd版本支持不同，先在测试机验证。CA私钥必须离线或硬件保管并准备恢复方案，不能留在同一台笔记本；短期证书依赖服务器信任CA和正确时钟，多用户环境用principals限定身份；硬件丢失或换机要有备用钥匙。这套方案主要防私钥被复制和旧算法淘汰，不防服务器被攻破或会话劫持。
+
+今天就能做的最小清单
+
+1. 运行ls -l ~/.ssh，用ssh-keygen -l -f查看类型，标出长期私钥。
+2. 选一台测试服务器，在authorized_keys加cert-authority行，只放CA公钥。
+3. 把CA私钥移到离线/硬件介质，准备备用钥匙或恢复流程。
+4. 用硬件签名设备每天签12小时证书，验证登录和过期。
+5. GitHub/GitLab继续用硬件公钥或逐次批准，新算法小范围试点。
+
+资料来源：Gavin Carothers博客《Keeping SSH keys off my laptop》（2026-12-31）、NSA/CISA/NIST等2026-12-30后量子密码后续声明（经原文引述）等。
+（封面与内文图均为Gavin Carothers博客页面截图）
