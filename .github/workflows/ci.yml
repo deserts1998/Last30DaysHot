@@ -1,0 +1,22 @@
+name: CI Tests and Draft Lint
+
+on:
+  push:
+    branches: ["main", "chore/**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  test-and-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile Python files
+        run: python -m py_compile collect.py snapshots.py sources.py clustering.py scripts/lint_drafts.py scripts/archive_drafts.py
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Lint drafts (warn-only on historical style warnings)
+        run: python scripts/lint_drafts.py --drafts-dir drafts
